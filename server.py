@@ -393,9 +393,9 @@ def configure_providers():
         logger.debug(f"  {key}: {'[PRESENT]' if value else '[MISSING]'}")
     from providers import ModelProviderRegistry
     from providers.azure_openai import AzureOpenAIProvider
-    from providers.custom import CustomProvider
     from providers.dial import DIALModelProvider
     from providers.gemini import GeminiModelProvider
+    from providers.multi_custom import MultiCustomProvider
     from providers.openai import OpenAIModelProvider
     from providers.openrouter import OpenRouterProvider
     from providers.shared import ProviderType
@@ -476,21 +476,28 @@ def configure_providers():
             logger.debug("OpenRouter API key is placeholder value")
 
     # Check for custom API endpoint (Ollama, vLLM, etc.)
+    # MultiCustomProvider handles both legacy CUSTOM_API_* and multi-provider CUSTOM_<NAME>_*
+    # We check for any CUSTOM_ environment variables that indicate custom provider usage
     custom_url = get_env("CUSTOM_API_URL")
-    if custom_url:
-        # IMPORTANT: Always read CUSTOM_API_KEY even if empty
-        # - Some providers (vLLM, LM Studio, enterprise APIs) require authentication
-        # - Others (Ollama) work without authentication (empty key)
-        # - DO NOT remove this variable - it's needed for provider factory function
-        custom_key = get_env("CUSTOM_API_KEY", "") or ""  # Default to empty (Ollama doesn't need auth)
-        custom_model = get_env("CUSTOM_MODEL_NAME", "llama3.2") or "llama3.2"
-        valid_providers.append(f"Custom API ({custom_url})")
+    multi_provider_active = False
+
+    # Check for multi-provider patterns (CUSTOM_NAME_URL)
+    for key in os.environ:
+        if key.startswith("CUSTOM_") and key.endswith("_URL") and key != "CUSTOM_API_URL":
+            multi_provider_active = True
+            break
+
+    if custom_url or multi_provider_active:
+        if custom_url:
+            custom_model = get_env("CUSTOM_MODEL_NAME", "llama3.2") or "llama3.2"
+            valid_providers.append(f"Custom API ({custom_url})")
+            logger.info(f"Custom API endpoint found: {custom_url} with model {custom_model}")
+
+        if multi_provider_active:
+            valid_providers.append("Multi-Endpoint Custom API")
+            logger.info("Multi-endpoint custom configuration detected")
+
         has_custom = True
-        logger.info(f"Custom API endpoint found: {custom_url} with model {custom_model}")
-        if custom_key:
-            logger.debug("Custom API key provided for authentication")
-        else:
-            logger.debug("No custom API key provided (using unauthenticated access)")
 
     # Register providers in priority order:
     # 1. Native APIs first (most direct and efficient)
@@ -520,15 +527,14 @@ def configure_providers():
 
     # 2. Custom provider second (for local/private models)
     if has_custom:
-        # Factory function that creates CustomProvider with proper parameters
+        # Factory function that creates MultiCustomProvider which handles routing
+        # The api_key parameter is passed by the registry but MultiCustomProvider manages keys internally
         def custom_provider_factory(api_key=None):
-            # api_key is CUSTOM_API_KEY (can be empty for Ollama), base_url from CUSTOM_API_URL
-            base_url = get_env("CUSTOM_API_URL", "") or ""
-            return CustomProvider(api_key=api_key or "", base_url=base_url)  # Use provided API key or empty string
+            return MultiCustomProvider(api_key=api_key or "")
 
         ModelProviderRegistry.register_provider(ProviderType.CUSTOM, custom_provider_factory)
         registered_providers.append(ProviderType.CUSTOM.value)
-        logger.debug(f"Registered provider: {ProviderType.CUSTOM.value}")
+        logger.debug(f"Registered provider: {ProviderType.CUSTOM.value} (multi-custom)")
 
     # 3. OpenRouter last (catch-all for everything else)
     if has_openrouter:
