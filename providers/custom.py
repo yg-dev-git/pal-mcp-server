@@ -31,10 +31,14 @@ class CustomProvider(OpenAICompatibleProvider):
 
     FRIENDLY_NAME = "Custom API"
 
-    # Model registry for managing configurations and aliases
-    _registry: CustomEndpointModelRegistry | None = None
-
-    def __init__(self, api_key: str = "", base_url: str = "", **kwargs):
+    def __init__(
+        self,
+        api_key: str = "",
+        base_url: str = "",
+        config_path: str = None,
+        provider_name: str = "Custom API",
+        **kwargs
+    ):
         """Initialize Custom provider for local/self-hosted models.
 
         This provider supports any OpenAI-compatible API endpoint including:
@@ -50,6 +54,8 @@ class CustomProvider(OpenAICompatibleProvider):
                     Falls back to CUSTOM_API_KEY environment variable if not provided.
             base_url: Base URL for the custom API endpoint (e.g., 'http://localhost:11434/v1').
                      Falls back to CUSTOM_API_URL environment variable if not provided.
+            config_path: Optional path to specific model configuration JSON file.
+            provider_name: Friendly name for this provider instance (useful for multi-provider setup)
             **kwargs: Additional configuration passed to parent OpenAI-compatible provider
 
         Raises:
@@ -70,21 +76,24 @@ class CustomProvider(OpenAICompatibleProvider):
         # set a dummy API key to avoid OpenAI client header issues
         if not api_key:
             api_key = "dummy-key-for-unauthenticated-endpoint"
-            logging.debug("Using dummy API key for unauthenticated custom endpoint")
+            logging.debug(f"Using dummy API key for unauthenticated custom endpoint: {provider_name}")
 
-        logging.info(f"Initializing Custom provider with endpoint: {base_url}")
+        logging.info(f"Initializing {provider_name} provider with endpoint: {base_url}")
 
+        self.FRIENDLY_NAME = provider_name
+        self._provider_name = provider_name
         self._alias_cache: dict[str, str] = {}
 
         super().__init__(api_key, base_url=base_url, **kwargs)
 
-        # Initialize model registry
-        if CustomProvider._registry is None:
-            CustomProvider._registry = CustomEndpointModelRegistry()
-            # Log loaded models and aliases only on first load
-            models = self._registry.list_models()
-            aliases = self._registry.list_aliases()
-            logging.info(f"Custom provider loaded {len(models)} models with {len(aliases)} aliases")
+        # Initialize instance-level model registry
+        # We pass config_path to load specific model definitions for this provider
+        self._registry = CustomEndpointModelRegistry(config_path=config_path)
+
+        # Log loaded models and aliases
+        models = self._registry.list_models()
+        aliases = self._registry.list_aliases()
+        logging.info(f"{provider_name} loaded {len(models)} models with {len(aliases)} aliases")
 
     # ------------------------------------------------------------------
     # Capability surface
@@ -106,8 +115,7 @@ class CustomProvider(OpenAICompatibleProvider):
             return registry_entry
 
         logging.debug(
-            "Custom provider cannot resolve model '%s'; ensure it is declared in custom_models.json",
-            canonical_name,
+            f"{self._provider_name} cannot resolve model '{canonical_name}'"
         )
         return None
 
@@ -152,6 +160,7 @@ class CustomProvider(OpenAICompatibleProvider):
 
         logging.debug(f"Model '{model_name}' not found in registry, using as-is")
         # Attempt to resolve via OpenRouter registry so aliases still map cleanly
+        # Note: This fallback might be debatable for isolated providers, but maintaining for backward compat
         openrouter_registry = OpenRouterModelRegistry()
         openrouter_config = openrouter_registry.resolve(model_name)
         if openrouter_config:

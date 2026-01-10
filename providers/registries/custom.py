@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from utils.path_utils import validate_config_path
+
 from ..shared import ModelCapabilities, ProviderType
 from .base import CAPABILITY_FIELD_NAMES, CapabilityModelRegistry
 
@@ -10,12 +12,16 @@ class CustomEndpointModelRegistry(CapabilityModelRegistry):
     """Capability registry backed by ``conf/custom_models.json``."""
 
     def __init__(self, config_path: str | None = None) -> None:
+        if config_path:
+            # Validate path security for custom configurations
+            validate_config_path(config_path)
+
         super().__init__(
             env_var_name="CUSTOM_MODELS_CONFIG_PATH",
             default_filename="custom_models.json",
             provider=ProviderType.CUSTOM,
             friendly_prefix="Custom ({model})",
-            config_path=config_path,
+            config_path=config_path,  # Ensure config_path is passed to parent
         )
 
     def _finalise_entry(self, entry: dict) -> tuple[ModelCapabilities, dict]:
